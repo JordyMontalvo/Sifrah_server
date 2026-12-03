@@ -305,6 +305,48 @@ class ProductWrapper extends MongoWrapper {
   }
 }
 
+// Sesiones: toda búsqueda por token (Session.findOne({ value })) aplica la política de
+// lib/sessionPolicy.js. Así los ~35 endpoints de la app la respetan sin cambiar cada uno:
+// una sesión vencida por inactividad o de un socio eliminado/bloqueado/borrado se
+// elimina y la búsqueda devuelve null, que los endpoints ya responden como "invalid session".
+const { evaluateSession } = require("../lib/sessionPolicy");
+
+class SessionWrapper extends MongoWrapper {
+  async insert(doc) {
+    // Toda sesión nueva de socio nace con su marca de actividad
+    const stamped = doc && doc.kind !== "admin" && !doc.last_seen_at
+      ? { ...doc, last_seen_at: new Date() }
+      : doc;
+    return super.insert(stamped);
+  }
+
+  async findOne(query) {
+    const session = await super.findOne(query);
+    // Solo las búsquedas por token pasan por la política (no las de _id, id, etc.)
+    if (!session || !query || typeof query.value !== "string") return session;
+
+    const conn = await new Client().connect();
+    const user = session.kind === "admin"
+      ? null
+      : await conn.db().collection("users").findOne({ id: session.id });
+
+    const now = new Date();
+    const result = evaluateSession(session, user, now);
+    const col = await this._getCollection();
+
+    if (!result.valid) {
+      // Las cerradas/revocadas se conservan para el historial; las demás se eliminan
+      if (result.reason !== "closed") await col.deleteOne({ _id: session._id });
+      return null;
+    }
+    if (result.touch) {
+      await col.updateOne({ _id: session._id }, { $set: { last_seen_at: now } });
+      session.last_seen_at = now;
+    }
+    return session;
+  }
+}
+
 
 // ==========================================
 // EXPORT DB
@@ -339,7 +381,7 @@ module.exports = new DB({
   DeliveryZone: new MongoWrapper('delivery_zones'),
 
   // --- MANTENIDO EN MONGO (AÚN NO MIGRADO) ---
-  Session: new MongoWrapper('sessions'),
+  Session: new SessionWrapper('sessions'),
   Affiliation: new MongoWrapper('affiliations'),
   Product: new ProductWrapper('products'),
   Promo: new MongoWrapper('promos'),
