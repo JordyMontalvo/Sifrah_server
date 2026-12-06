@@ -33,6 +33,7 @@ export default async (req, res) => {
     }
     if (typeof body.description === "string") update.description = body.description.trim().slice(0, 300)
     if (typeof body.banner === "string") update.banner = body.banner.trim()
+    if (typeof body.bannerMobile === "string") update.bannerMobile = body.bannerMobile.trim()
     if (typeof body.enabled === "boolean") update.enabled = body.enabled
 
     const current = normalizeCampaign(await Banner.findOne({ id: CAMPAIGN_ID }))

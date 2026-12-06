@@ -1,6 +1,6 @@
 import db from "../../../components/db"
 import lib from "../../../components/lib"
-import { computeRankProgress } from "../../../lib/rankProgress"
+import { computeRankProgress, computeTeamVolume } from "../../../lib/rankProgress"
 import { rankIndex } from "../../../lib/rankBonusConfig"
 import { isSameAffiliationPeriod } from "../../../lib/promotionEligibility"
 import {
@@ -12,8 +12,6 @@ import {
   lastCycles,
   pickOpenPeriod,
   computePersonalPurchases,
-  organizationIds,
-  teamVolumeInRange,
 } from "../../../lib/paracasCampaign"
 
 const {
@@ -40,6 +38,7 @@ export default async (req, res) => {
     title: campaign.title,
     description: campaign.description,
     banner: campaign.banner,
+    bannerMobile: campaign.bannerMobile,
     startDate: campaign.startDate,
     endDate: campaign.endDate,
     enabled: campaign.enabled,
@@ -69,13 +68,16 @@ export default async (req, res) => {
     // ---- Carril (congelado para que llegar a Plata durante la campaña no cambie la tarjeta) ----
     let track
     const participant = await CampaignParticipant.findOne({ campaign: CAMPAIGN_ID, userId: user.id })
-    if (participant && participant.startDate === campaign.startDate) {
+    if (participant && participant.startDate === campaign.startDate && participant.rules === 2) {
       track = participant.track
     } else {
       const preIdx = maxRankBefore(user, closeds, start)
-      track = preIdx >= PLATA_IDX ? "team" : "first_silver"
+      // Plata o superior: Volumen de equipo solo si hay puntaje global positivo en los
+      // tres últimos cierres; si no, solo queda Compras personales.
+      if (preIdx < PLATA_IDX) track = "first_silver"
+      else track = lastCycles(user, closeds, start, 3).length ? "team" : "none"
       if (status !== "upcoming") {
-        const doc = { campaign: CAMPAIGN_ID, userId: user.id, startDate: campaign.startDate, track, maxRankBefore: preIdx, createdAt: new Date() }
+        const doc = { campaign: CAMPAIGN_ID, userId: user.id, startDate: campaign.startDate, track, rules: 2, maxRankBefore: preIdx, createdAt: (participant && participant.createdAt) || new Date() }
         if (participant) await CampaignParticipant.update({ _id: participant._id }, doc)
         else await CampaignParticipant.insert(doc)
       }
@@ -100,6 +102,7 @@ export default async (req, res) => {
     const bronceDone = cycleIdx >= BRONCE_IDX
     const plataDone = cycleIdx >= PLATA_IDX
     const promotionAcquired = personal.promotions.current > 0
+    const promotionCount = Math.min(1, personal.promotions.current)
     const firstSilver = {
       active: track === "first_silver",
       currentRankLabel: progress.currentRankLabel,
@@ -110,23 +113,19 @@ export default async (req, res) => {
       nextLabel: !bronceDone ? "Bronce" : !plataDone ? "Plata" : null,
       reachedSilver: plataDone,
       promotionAcquired,
+      promotionCount,
       completed: plataDone && promotionAcquired,
     }
 
     // ---- 6. Volumen de equipo ----
-    let team = { active: track === "team" }
+    let team = { active: track === "team", noHistory: track === "none" }
     if (team.active) {
       const cycles = lastCycles(user, closeds, start, 3)
       const average = cycles.length ? Math.round(cycles.reduce((s, c) => s + c.points, 0) / cycles.length) : 0
       const goal = Math.round(average * (1 + campaign.targets.teamGrowthPercent / 100))
 
-      const usersById = new Map(usersList.map((u) => [u.id, u]))
-      const orgIds = organizationIds(user.id, treeList, usersById)
-      const [orgActivations, orgAffiliations] = await Promise.all([
-        Activation.find({ userId: { $in: orgIds }, status: "approved" }),
-        Affiliation.find({ userId: { $in: orgIds }, status: "approved" }),
-      ])
-      const current = teamVolumeInRange(orgActivations, orgAffiliations, start, upTo)
+      // Avance: puntaje global del equipo en tiempo real desde la red del socio.
+      const current = computeTeamVolume(user, usersList, treeList)
 
       team = {
         active: true,
