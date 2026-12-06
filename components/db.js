@@ -372,6 +372,7 @@ module.exports = new DB({
   DeliveryAgency: new MongoWrapper('delivery_agencies'),
   PaymentMethod: new MongoWrapper('payment_methods'),
   Banner: new MongoWrapper('banner'),
+  CampaignParticipant: new MongoWrapper('campaign_participants'),
   Material: new MongoWrapper('materials'),
   UniversityModule: new MongoWrapper('university_modules'),
   UniversityHero: new MongoWrapper('university_hero'),
