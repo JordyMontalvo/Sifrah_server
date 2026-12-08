@@ -101,8 +101,16 @@ export default async (req, res) => {
     const cycleIdx = rankIndex(progress.currentRank)
     const bronceDone = cycleIdx >= BRONCE_IDX
     const plataDone = cycleIdx >= PLATA_IDX
-    const promotionAcquired = personal.promotions.current > 0
-    const promotionCount = Math.min(1, personal.promotions.current)
+    // Mismo requisito de promociones del mes para las tres tarjetas (meta configurable, 2 por defecto)
+    const promotionTarget = Math.max(0, Number(campaign.targets.promotions) || 0)
+    const promotionsDone = personal.promotions.current >= promotionTarget
+    const promotions = {
+      current: Math.min(personal.promotions.current, promotionTarget),
+      target: promotionTarget,
+      completed: promotionsDone,
+    }
+    const promotionAcquired = promotionsDone
+    const promotionCount = promotions.current
     const firstSilver = {
       active: track === "first_silver",
       currentRankLabel: progress.currentRankLabel,
@@ -114,7 +122,8 @@ export default async (req, res) => {
       reachedSilver: plataDone,
       promotionAcquired,
       promotionCount,
-      completed: plataDone && promotionAcquired,
+      promotions,
+      completed: plataDone && promotionsDone,
     }
 
     // ---- 6. Volumen de equipo ----
@@ -136,7 +145,8 @@ export default async (req, res) => {
         current,
         missing: Math.max(0, goal - current),
         percent: goal > 0 ? Math.min(100, Math.round((current / goal) * 100)) : 0,
-        completed: goal > 0 && current >= goal,
+        promotions,
+        completed: goal > 0 && current >= goal && promotionsDone,
       }
     }
 
