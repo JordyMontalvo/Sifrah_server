@@ -46,7 +46,7 @@ export default async (req, res) => {
 
     if (body.targets && typeof body.targets === "object") {
       const targets = { ...current.targets }
-      for (const k of ["activation", "products", "promotions", "teamGrowthPercent"]) {
+      for (const k of ["activation", "points", "promotions", "teamGrowthPercent"]) {
         if (body.targets[k] === undefined) continue
         const n = Number(body.targets[k])
         if (!Number.isFinite(n) || n < 0) return res.json(error(`Meta inválida: ${k}`))
