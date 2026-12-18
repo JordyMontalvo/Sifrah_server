@@ -73,7 +73,10 @@ export default async (req, res) => {
 
   if(req.method == 'GET') {
 
-    const activations = await Activation.find({ userId: user.id })
+    const activations = await Activation.find({
+      userId: user.id,
+      order_type: { $ne: "savings_bonus" },
+    })
     const affiliations = await Affiliation.find({ userId: user.id })
     const history = buildOperationHistory(activations, affiliations)
 
