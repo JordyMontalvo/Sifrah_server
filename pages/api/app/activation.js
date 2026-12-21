@@ -16,8 +16,9 @@ import {
   getPromotionEligibility,
 } from "../../../lib/promotionEligibility"
 import { sortProducts } from "../../../lib/productSort"
+import { nextOrderCode } from "../../../lib/orderTracking"
 
-const { User, Session, Product, Activation, Affiliation, Office, Transaction } = db
+const { User, Session, Product, Activation, Affiliation, Office, Transaction, Counter } = db
 const { error, success, midd, map, rand, acum } = lib
 
 const MONTHS_ES = [
@@ -476,6 +477,7 @@ export default async (req, res) => {
     const activationId = rand();
     await Activation.insert({
       id: activationId,
+      order_code: await nextOrderCode(Counter),
       date: new Date(),
       userId: user.id,
       products,

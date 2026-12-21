@@ -1,8 +1,9 @@
 import db from "../../../components/db";
 import lib from "../../../components/lib";
 import { mainCatalogMongoFilter } from "../../../lib/productCatalog";
+import { nextOrderCode } from "../../../lib/orderTracking";
 
-const { User, Session, Plan, Product, Affiliation, Activation, Office, Tree, Transaction, Period } =
+const { User, Session, Plan, Product, Affiliation, Activation, Office, Tree, Transaction, Period, Counter } =
   db;
 const { error, success, midd, rand, acum } = lib;
 
@@ -311,6 +312,7 @@ export default async (req, res) => {
     const affiliationId = rand();
     await Affiliation.insert({
       id: affiliationId,
+      order_code: await nextOrderCode(Counter),
       date: new Date(),
       userId: user.id,
       products,
