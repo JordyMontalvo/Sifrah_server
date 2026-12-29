@@ -1,22 +1,19 @@
 /**
- * Asigna código (SF-00000) a los pedidos antiguos que no lo tienen.
+ * Pasa los pedidos al código único anual (SF-26-000029). Hace lo mismo que la
+ * pantalla «Códigos de pedido» del panel; sirve para correrlo desde un servidor.
  *
  *   node scripts/backfill_order_codes.js            -> simulación, no escribe
  *   node scripts/backfill_order_codes.js --apply    -> escribe
  *
- * Recorre affiliations y activations juntas, de la más antigua a la más nueva.
- * Usa el mismo correlativo que los pedidos nuevos, no cambia los códigos ya
- * asignados y se puede repetir sin riesgo. Solo escribe el campo `order_code`.
+ * Se puede repetir sin riesgo: no cambia los que ya tienen el formato nuevo.
  * Fuera de una base local exige además --allow-remote. Haz una copia antes.
  */
 require("dotenv").config();
 const { MongoClient } = require("mongodb");
-const { nextOrderCode } = require("../lib/orderTracking");
+const { review, assign } = require("../lib/orderCodeAssignment");
 
 const APPLY = process.argv.includes("--apply");
 const URL = process.env.DB_URL || process.env.MONGODB_URI;
-const COLLECTIONS = ["affiliations", "activations"];
-const WITHOUT_CODE = { order_code: { $in: [null, ""] } }; // null también cubre "no existe"
 
 async function main() {
   if (!URL) throw new Error("Falta DB_URL o MONGODB_URI");
@@ -29,30 +26,25 @@ async function main() {
   await client.connect();
   try {
     const db = client.db();
-    // nextOrderCode espera el documento anterior, como lo devuelve MongoWrapper
-    const Counter = {
-      findOneAndUpdate: async (q, u, o) => (await db.collection("counters").findOneAndUpdate(q, u, o)).value,
+    const cols = {
+      affiliations: db.collection("affiliations"),
+      activations: db.collection("activations"),
+      counters: db.collection("counters"),
     };
-
-    const pending = [];
-    for (const name of COLLECTIONS) {
-      const docs = await db.collection(name).find(WITHOUT_CODE).project({ date: 1 }).toArray();
-      docs.forEach((d) => pending.push({ name, _id: d._id, date: d.date ? new Date(d.date).getTime() || 0 : 0 }));
-      console.log(`${name}: ${docs.length} sin código`);
+    console.log(`Base: ${db.databaseName} (${isLocal ? "local" : "REMOTA"})`);
+    const r = await review(cols);
+    console.log(`Pedidos únicos: ${r.total}`, r.kinds);
+    for (const y of r.years) {
+      console.log(`${y.year}: ${y.coded} ya tienen código, ${y.pending} por asignar (${y.first ? `${y.first} a ${y.last}` : "nada"})`);
     }
-    pending.sort((a, b) => a.date - b.date);
+    if (r.undated.length) console.log("Sin fecha válida:", r.undated.join(", "));
+    if (!APPLY) return console.log("Simulación: no se escribió nada. Usa --apply para escribir.");
 
-    const counter = await db.collection("counters").findOne({ _id: "orders" });
-    console.log(`Base: ${db.databaseName} (${isLocal ? "local" : "REMOTA"}). Último correlativo: ${counter ? counter.seq : 0}`);
-    if (!APPLY) return console.log(`Simulación: se asignarían ${pending.length} códigos. Usa --apply para escribir.`);
-
-    let done = 0;
-    for (const p of pending) {
-      const order_code = await nextOrderCode(Counter);
-      const r = await db.collection(p.name).updateOne({ _id: p._id, ...WITHOUT_CODE }, { $set: { order_code } });
-      done += r.modifiedCount;
-    }
-    console.log(`Códigos asignados: ${done} de ${pending.length}`);
+    const done = await assign(cols);
+    console.log(`Asignados: ${done.assigned}. Pedidos antes: ${done.before}. Después: ${done.total}`);
+    console.log(`Sin código nuevo: ${done.pending}. Repetidos: ${done.repeated}. Con otros datos cambiados: ${done.altered}`);
+    if (done.altered) console.log("Revisa si alguien los estaba usando:", done.altered_orders.join(", "));
+    if (done.pending || done.repeated || done.altered) process.exitCode = 1;
   } finally {
     await client.close();
   }

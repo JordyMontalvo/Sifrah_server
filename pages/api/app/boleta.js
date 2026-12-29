@@ -71,7 +71,7 @@ export default async (req, res) => {
       return res.json(success({
         orderData: {
           id:          activation.id,
-          orderNumber: activation.order_number || activation.id.slice(0, 8).toUpperCase(),
+          orderNumber: activation.order_code || activation.id.slice(0, 8).toUpperCase(),
           date:        activation.date,
           total:       orderTotal,
           payMethod:   activation.pay_method || 'cash',
@@ -122,7 +122,7 @@ export default async (req, res) => {
       return res.json(success({
         orderData: {
           id:          affiliation.id,
-          orderNumber: affiliation.order_number || affiliation.id.slice(0, 8).toUpperCase(),
+          orderNumber: affiliation.order_code || affiliation.id.slice(0, 8).toUpperCase(),
           date:        affiliation.date,
           total:       planAmount,
           payMethod:   affiliation.pay_method || 'cash',

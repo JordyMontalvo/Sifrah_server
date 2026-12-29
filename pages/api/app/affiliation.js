@@ -311,10 +311,12 @@ export default async (req, res) => {
     console.log({ a, b, c, price, check });
 
     const affiliationId = rand();
+    const createdAt = new Date();
+    const orderCode = await nextOrderCode(Counter, createdAt);
     await Affiliation.insert({
       id: affiliationId,
-      order_code: await nextOrderCode(Counter),
-      date: new Date(),
+      order_code: orderCode,
+      date: createdAt,
       userId: user.id,
       products,
       plan,
@@ -341,6 +343,6 @@ export default async (req, res) => {
 
     await snapshotOrder(db, Affiliation, affiliationId);
 
-    return res.json(success({ orderNumber: affiliationId, id: affiliationId }));
+    return res.json(success({ orderNumber: orderCode, id: affiliationId }));
   }
 };

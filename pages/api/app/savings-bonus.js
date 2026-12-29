@@ -315,7 +315,8 @@ export default async (req, res) => {
 
       const redemptionId = rand()
       // Antes de reservar el bono: si falla, no queda un descuento sin pedido
-      const orderCode = await nextOrderCode(Counter)
+      const createdAt = new Date()
+      const orderCode = await nextOrderCode(Counter, createdAt)
       const holdTxIds = []
 
       // Reservar solo el monto cubierto con Bono Ahorro
@@ -341,7 +342,7 @@ export default async (req, res) => {
       const activationDoc = {
         id: redemptionId,
         order_code: orderCode,
-        date: new Date(),
+        date: createdAt,
         userId: user.id,
         products,
         price,
@@ -414,7 +415,7 @@ export default async (req, res) => {
       await Activation.insert(activationDoc)
       await snapshotOrder(db, Activation, redemptionId)
 
-      return res.json(success({ orderNumber: redemptionId, id: redemptionId }))
+      return res.json(success({ orderNumber: orderCode, id: redemptionId }))
     } catch (e) {
       console.error("[Savings Bonus POST]", e)
       if (e.message?.includes("Producto no válido")) {

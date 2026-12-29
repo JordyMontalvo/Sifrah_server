@@ -2,6 +2,7 @@ import db from "../../../components/db";
 import lib from "../../../components/lib";
 import { requireAdmin } from "../../../components/adminAuth";
 import { setDelivered } from "../../../lib/dispatch";
+import { orderCodeSearch } from "../../../lib/orderTracking";
 
 const { Activation, Affiliation, User, Tree, Token, Office, Transaction, Closed, Period, AuditLog, Product } = db;
 const { error, success, midd, ids, map, model, rand } = lib;
@@ -58,6 +59,8 @@ async function resolvePeriodAtApproval(approvedAt) {
 // models
 const A = [
   "id",
+  "order_code",
+  "order_code_previous",
   "date",
   "products",
   "price",
@@ -163,7 +166,7 @@ export default async (req, res) => {
         const usersCol = await User._getCollection();
         const matchingUsers = await usersCol.find(userSearchQuery, { projection: { id: 1 } }).toArray();
         const userIds = matchingUsers.map((u) => String(u.id));
-        baseFilter.userId = userIds.length > 0 ? { $in: userIds } : "__NO_MATCH__";
+        baseFilter.$or = [...orderCodeSearch(search), { userId: { $in: userIds } }];
       }
 
       // ── Query + Count en paralelo ────────────────────────────────────────────

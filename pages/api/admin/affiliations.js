@@ -4,6 +4,7 @@ const nodemailer = require('nodemailer');
 require('dotenv').config();
 import { requireAdmin } from "../../../components/adminAuth";
 import { setDelivered } from "../../../lib/dispatch";
+import { orderCodeSearch } from "../../../lib/orderTracking";
 const { escapeHtml: esc } = require("../../../components/html-escape");
 
 // Función inline para enviar el email de bienvenida SIFRAH
@@ -176,6 +177,8 @@ async function resolvePeriodAtApproval(approvedAt) {
 
 const A = [
   "id",
+  "order_code",
+  "order_code_previous",
   "date",
   "plan",
   "voucher",
@@ -335,11 +338,10 @@ const handler = async (req, res, auth) => {
 
         const matchingUserIds = matchingUsers.map((u) => u.id);
 
-        // Sin coincidencias → respuesta vacía directa (evita query inútil)
-        if (matchingUserIds.length === 0) {
-          return res.json(success({ affiliations: [], total: 0, totalPages: 0, currentPage: pageNum }));
-        }
-        finalQuery.userId = { $in: expandIdsForIn(matchingUserIds) };
+        finalQuery.$or = [
+          ...orderCodeSearch(search),
+          { userId: { $in: expandIdsForIn(matchingUserIds) } },
+        ];
       }
 
       // ── Paginación y conteo 100% en MongoDB ─────────────────────────────────

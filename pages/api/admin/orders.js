@@ -86,6 +86,8 @@ async function searchFilter(search, offices) {
   return {
     $or: [
       { order_code: rx(search) },
+      { order_code_previous: rx(search) },
+      { id: search },
       { voucher_number: rx(search) },
       { voucher_number2: rx(search) },
       { "buyer.name": rx(search) },
@@ -202,6 +204,7 @@ function toRow(order, users, sponsorOf, offices) {
     id: doc.id,
     kind,
     order_code: doc.order_code || null,
+    order_code_previous: doc.order_code_previous || null,
     date: doc.date,
     period_label: doc.period_label || doc.period_key || null,
     customer: buyer

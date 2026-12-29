@@ -2,7 +2,6 @@ import db  from "../../../components/db"
 import lib from "../../../components/lib"
 import { moveOfficeStock } from "../../../lib/dispatch"
 import {
-  ensureOrderCode,
   orderedUnits,
   physicalOrdered,
   pickedUnits,
@@ -11,7 +10,7 @@ import {
   officeChangeBlockReason,
 } from "../../../lib/orderTracking"
 
-const { User, Session, Activation, Product, Affiliation, Office, Counter } = db
+const { User, Session, Activation, Product, Affiliation, Office } = db
 const { error, success, midd } = lib
 
 function buildOperationHistory(activations, affiliations) {
@@ -23,6 +22,7 @@ function buildOperationHistory(activations, affiliations) {
   const affs = (affiliations || []).map((a) => ({
     id: a.id,
     order_code: a.order_code,
+    order_code_previous: a.order_code_previous,
     date: a.date,
     approved_at: a.approved_at,
     period_key: a.period_key,
@@ -144,10 +144,6 @@ export default async (req, res) => {
       order_type: { $ne: "savings_bonus" },
     })
     const affiliations = await Affiliation.find({ userId: user.id })
-
-    // Código único por pedido: los que aún no tienen lo reciben ahora
-    for (const a of activations) a.order_code = await ensureOrderCode(Activation, a, Counter)
-    for (const a of affiliations) a.order_code = await ensureOrderCode(Affiliation, a, Counter)
 
     const offices = await Office.find({})
     const officesById = new Map(offices.map((o) => [String(o.id), o]))

@@ -477,10 +477,12 @@ export default async (req, res) => {
 
     // save new activation
     const activationId = rand();
+    const createdAt = new Date();
+    const orderCode = await nextOrderCode(Counter, createdAt);
     await Activation.insert({
       id: activationId,
-      order_code: await nextOrderCode(Counter),
-      date: new Date(),
+      order_code: orderCode,
+      date: createdAt,
       userId: user.id,
       products,
       price,
@@ -560,7 +562,7 @@ export default async (req, res) => {
 
     await snapshotOrder(db, Activation, activationId)
 
-    // response (orderNumber para el checkout y trazabilidad)
-    return res.json(success({ orderNumber: activationId, id: activationId }))
+    // orderNumber es el código que ve el socio al terminar la compra
+    return res.json(success({ orderNumber: orderCode, id: activationId }))
   }
 }

@@ -58,6 +58,7 @@ export default async (req, res) => {
     const redemptions = (Array.isArray(raw) ? raw : [])
       .map((item) => ({
         id: item.id,
+        order_code: item.order_code || null,
         date: item.date,
         approved_at: item.approved_at || null,
         period_key: item.period_key || null,

@@ -3,6 +3,7 @@ import lib from "../../../components/lib";
 import { MongoClient } from "mongodb";
 import { requireAdmin } from "../../../components/adminAuth";
 import { setDelivered } from "../../../lib/dispatch";
+import { orderCodeSearch } from "../../../lib/orderTracking";
 
 const URL = process.env.DB_URL;
 const name = process.env.DB_NAME;
@@ -14,6 +15,8 @@ const { resolvePeriodAtApproval } = require("../../../lib/periodAtApproval");
 
 const FIELDS = [
   "id",
+  "order_code",
+  "order_code_previous",
   "date",
   "products",
   "price",
@@ -291,8 +294,7 @@ export default async (req, res) => {
           .find(userSearchQuery)
           .toArray();
         const userIds = users.map((u) => String(u.id));
-        baseFilter.userId =
-          userIds.length > 0 ? { $in: userIds } : "__NO_MATCH__";
+        baseFilter.$or = [...orderCodeSearch(search), { userId: { $in: userIds } }];
       }
 
       const collection = database.collection("activations");

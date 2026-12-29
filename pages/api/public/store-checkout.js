@@ -262,10 +262,12 @@ export default async (req, res) => {
   }
 
   const orderId = rand();
+  const createdAt = new Date();
+  const orderCode = await nextOrderCode(Counter, createdAt);
   await Activation.insert({
     id: orderId,
-    order_code: await nextOrderCode(Counter),
-    date: new Date(),
+    order_code: orderCode,
+    date: createdAt,
     userId: owner.id,
     channel: "shared_store",
     products,
@@ -332,5 +334,5 @@ export default async (req, res) => {
 
   await snapshotOrder(db, Activation, orderId);
 
-  return res.json(success({ orderNumber: orderId, id: orderId, total: price }));
+  return res.json(success({ orderNumber: orderCode, id: orderId, total: price }));
 };
