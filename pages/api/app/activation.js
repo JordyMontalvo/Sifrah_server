@@ -17,6 +17,8 @@ import {
 } from "../../../lib/promotionEligibility"
 import { sortProducts } from "../../../lib/productSort"
 import { nextOrderCode } from "../../../lib/orderTracking"
+import { snapshotOrder } from "../../../lib/orderCatalog"
+import { readProof } from "../../../lib/proof"
 
 const { User, Session, Product, Activation, Affiliation, Office, Transaction, Counter } = db
 const { error, success, midd, map, rand, acum } = lib
@@ -505,6 +507,8 @@ export default async (req, res) => {
       voucher_number2: voucher_number2 || null,
       transaction_id: req.body.transaction_id,
       authorization_code: req.body.authorization_code || null,
+      // Boleta o factura solicitada por el socio en la compra
+      proof: readProof(req.body),
 
       //  CAMPOS DE DELIVERY CORREGIDOS
       delivery_info: {
@@ -553,6 +557,8 @@ export default async (req, res) => {
         })
       }
     })
+
+    await snapshotOrder(db, Activation, activationId)
 
     // response (orderNumber para el checkout y trazabilidad)
     return res.json(success({ orderNumber: activationId, id: activationId }))

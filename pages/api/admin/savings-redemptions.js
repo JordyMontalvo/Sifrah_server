@@ -2,6 +2,7 @@ import db from "../../../components/db";
 import lib from "../../../components/lib";
 import { MongoClient } from "mongodb";
 import { requireAdmin } from "../../../components/adminAuth";
+import { setDelivered } from "../../../lib/dispatch";
 
 const URL = process.env.DB_URL;
 const name = process.env.DB_NAME;
@@ -538,12 +539,12 @@ export default async (req, res) => {
     }
 
     if (action === "check") {
-      await Activation.update({ id }, { delivered: true });
+      await setDelivered(Activation, AuditLog, lib, redemption, true, { collection: "activations", adminId: auth.user.id });
       return res.json(success());
     }
 
     if (action === "uncheck") {
-      await Activation.update({ id }, { delivered: false });
+      await setDelivered(Activation, AuditLog, lib, redemption, false, { collection: "activations", adminId: auth.user.id });
       return res.json(success());
     }
 

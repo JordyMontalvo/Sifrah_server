@@ -1,8 +1,9 @@
 import db from "./db";
 import lib from "./lib";
 const { getClientIp } = require("./client-ip");
+const { isInternal } = require("../lib/adminAccess");
 
-const { Session, User } = db;
+const { Session, User, AdminAccount } = db;
 const { error } = lib;
 
 export function getSessionValue(req) {
@@ -24,7 +25,11 @@ export function getSessionValue(req) {
   return null;
 }
 
-export async function requireAdmin(req, res) {
+/**
+ * Exige una sesión del panel. Las cuentas de equipo se rechazan salvo que el
+ * endpoint las admita con { staff: true } y controle él mismo sus permisos.
+ */
+export async function requireAdmin(req, res, { staff = false } = {}) {
   const value = getSessionValue(req);
   if (!value) {
     res.statusCode = 401;
@@ -42,6 +47,21 @@ export async function requireAdmin(req, res) {
     res.statusCode = 401;
     res.json(error("invalid session"));
     return null;
+  }
+
+  if (session.kind === "staff") {
+    const account = await AdminAccount.findOne({ id: session.id });
+    if (!account || account.active === false) {
+      res.statusCode = 401;
+      res.json(error("invalid session"));
+      return null;
+    }
+    if (!staff && !isInternal(req)) {
+      res.statusCode = 403;
+      res.json({ error: true, code: "NO_PERMISSION", msg: "Tu cuenta no tiene permiso para esta sección." });
+      return null;
+    }
+    return { user: { ...account, is_staff: true }, session, value };
   }
 
   const user = await User.findOne({ id: session.id });

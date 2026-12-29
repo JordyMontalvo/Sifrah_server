@@ -1,6 +1,7 @@
 import db from "../../../components/db";
 import lib from "../../../components/lib";
 import { requireAdmin } from "../../../components/adminAuth";
+import { setDelivered } from "../../../lib/dispatch";
 
 const { Activation, Affiliation, User, Tree, Token, Office, Transaction, Closed, Period, AuditLog, Product } = db;
 const { error, success, midd, ids, map, model, rand } = lib;
@@ -560,12 +561,12 @@ export default async (req, res) => {
 
     if (action == "check") {
       console.log("check");
-      await Activation.update({ id }, { delivered: true });
+      await setDelivered(Activation, AuditLog, lib, activation, true, { collection: "activations", adminId: auth.user.id });
     }
 
     if (action == "uncheck") {
       console.log("uncheck");
-      await Activation.update({ id }, { delivered: false });
+      await setDelivered(Activation, AuditLog, lib, activation, false, { collection: "activations", adminId: auth.user.id });
     }
 
     if (action == "revert") {

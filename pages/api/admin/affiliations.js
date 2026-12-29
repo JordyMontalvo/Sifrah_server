@@ -3,6 +3,7 @@ import lib from "../../../components/lib";
 const nodemailer = require('nodemailer');
 require('dotenv').config();
 import { requireAdmin } from "../../../components/adminAuth";
+import { setDelivered } from "../../../lib/dispatch";
 const { escapeHtml: esc } = require("../../../components/html-escape");
 
 // Función inline para enviar el email de bienvenida SIFRAH
@@ -803,11 +804,11 @@ const handler = async (req, res, auth) => {
     }
 
     if (action == "check") {
-      await Affiliation.update({ id }, { delivered: true });
+      await setDelivered(Affiliation, AuditLog, lib, affiliation, true, { collection: "affiliations", adminId: auth ? auth.user.id : null });
     }
 
     if (action == "uncheck") {
-      await Affiliation.update({ id }, { delivered: false });
+      await setDelivered(Affiliation, AuditLog, lib, affiliation, false, { collection: "affiliations", adminId: auth ? auth.user.id : null });
     }
 
     if (action == "revert") {

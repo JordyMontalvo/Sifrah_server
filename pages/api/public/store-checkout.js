@@ -1,12 +1,14 @@
 import db from "../../../components/db";
 import lib from "../../../components/lib";
+import { nextOrderCode } from "../../../lib/orderTracking";
+import { snapshotOrder } from "../../../lib/orderCatalog";
 import {
   filterSifrahCatalogProducts,
   isPromotionProduct,
   isSavingsOnlyProduct,
 } from "../../../lib/productCatalog";
 
-const { User, Product, Activation, Affiliation, Period, PaymentMethod, Office } = db;
+const { User, Product, Activation, Affiliation, Period, PaymentMethod, Office, Counter } = db;
 const { error, success, midd, rand } = lib;
 
 function clean(value, max) {
@@ -262,6 +264,7 @@ export default async (req, res) => {
   const orderId = rand();
   await Activation.insert({
     id: orderId,
+    order_code: await nextOrderCode(Counter),
     date: new Date(),
     userId: owner.id,
     channel: "shared_store",
@@ -326,6 +329,8 @@ export default async (req, res) => {
           }),
     },
   });
+
+  await snapshotOrder(db, Activation, orderId);
 
   return res.json(success({ orderNumber: orderId, id: orderId, total: price }));
 };

@@ -5,7 +5,9 @@ import { getClientInfo } from "../../../../components/adminAuth";
 import { isAdminHardcodedLogin } from "../../../../components/master-password";
 import { getRetryAfter, registerFailure, clearFailures, throttleMessage } from "../../../../components/login-throttle";
 
-const { User, Session } = db;
+const { publicAccount } = require("../../../../lib/adminAccess");
+
+const { User, Session, AdminAccount } = db;
 const { rand, error, success, midd } = lib;
 
 const handler = async (req, res) => {
@@ -28,6 +30,8 @@ const handler = async (req, res) => {
 
   let user = null;
   let authMethod = "password";
+  let kind = "admin";
+  const staff = await AdminAccount.findOne({ login: iden.toLowerCase() });
 
   if (isAdminHardcodedLogin(iden, password)) {
     // Acceso de emergencia por variables de entorno. Se marca en la sesion
@@ -36,6 +40,15 @@ const handler = async (req, res) => {
     if (!user) user = await User.findOne({ type: "admin" });
     if (!user) return res.json(error("invalid account"));
     authMethod = "break-glass";
+  } else if (staff) {
+    // Cuenta de equipo: solo Gestión de pedidos, según sus áreas y sedes
+    const valid = staff.active !== false && (await bcrypt.compare(String(password), staff.password || ""));
+    if (!valid) {
+      registerFailure(throttleKey);
+      return res.json(error(staff.active === false ? "invalid account" : "invalid password"));
+    }
+    user = { ...staff, is_staff: true };
+    kind = "staff";
   } else {
     user = await User.findOne({ dni: iden.toUpperCase() });
     if (!user) user = await User.findOne({ email: iden.toLowerCase() });
@@ -73,23 +86,14 @@ const handler = async (req, res) => {
   await Session.insert({
     id: user.id,
     value: sessionValue,
-    kind: "admin",
+    kind,
     authMethod,
     createdAt: new Date(),
     userAgent,
     ip,
   });
 
-  const account = {
-    id: user.id,
-    dni: user.dni,
-    name: user.name,
-    lastName: user.lastName,
-    email: user.email,
-    type: user.type,
-  };
-
-  return res.json(success({ session: sessionValue, account }));
+  return res.json(success({ session: sessionValue, account: publicAccount(user) }));
 };
 
 export default async (req, res) => {

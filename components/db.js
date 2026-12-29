@@ -314,7 +314,7 @@ const { evaluateSession } = require("../lib/sessionPolicy");
 class SessionWrapper extends MongoWrapper {
   async insert(doc) {
     // Toda sesión nueva de socio nace con su marca de actividad
-    const stamped = doc && doc.kind !== "admin" && !doc.last_seen_at
+    const stamped = doc && doc.kind !== "admin" && doc.kind !== "staff" && !doc.last_seen_at
       ? { ...doc, last_seen_at: new Date() }
       : doc;
     return super.insert(stamped);
@@ -326,7 +326,7 @@ class SessionWrapper extends MongoWrapper {
     if (!session || !query || typeof query.value !== "string") return session;
 
     const conn = await new Client().connect();
-    const user = session.kind === "admin"
+    const user = session.kind === "admin" || session.kind === "staff"
       ? null
       : await conn.db().collection("users").findOne({ id: session.id });
 
@@ -402,4 +402,9 @@ module.exports = new DB({
   // Libro de Reclamaciones: registros y contador del n.º correlativo
   Complaint: new MongoWrapper('complaints'),
   Counter: new MongoWrapper('counters'),
+  // Cuentas del equipo con acceso limitado al panel (no son socios)
+  AdminAccount: new MongoWrapper('admin_accounts'),
+  // Costos: fuera de products y de los pedidos porque esos se envían a los socios
+  ProductCost: new MongoWrapper('product_costs'),
+  OrderCost: new MongoWrapper('order_costs'),
 });

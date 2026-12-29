@@ -1,8 +1,10 @@
 import db  from "../../../components/db"
 import lib from "../../../components/lib"
+import { moveOfficeStock } from "../../../lib/dispatch"
 import {
   ensureOrderCode,
   orderedUnits,
+  physicalOrdered,
   pickedUnits,
   isPickupOrder,
   pickupProgress,
@@ -57,7 +59,7 @@ function withOrderTracking(order, catalogById, officesById) {
         id: p.id,
         name: p.name || (catalog && catalog.name) || "Producto",
         img: p.img || (catalog && catalog.img) || null,
-        ordered: orderedUnits(p),
+        ordered: physicalOrdered(p),
         picked: pickedUnits(p, order),
       };
     });
@@ -70,28 +72,6 @@ function withOrderTracking(order, catalogById, officesById) {
     can_change_office: officeChangeBlockReason(order) === "",
     boleta_available: order.status === "approved",
   };
-}
-
-// Mueve el stock reservado del pedido de una sede a otra. Mismo criterio que la
-// aprobación (descuenta por posición del producto en el pedido).
-async function moveOfficeStock(products, fromId, toId) {
-  const items = products || [];
-  if (!items.length) return;
-  const from = fromId ? await Office.findOne({ id: fromId }) : null;
-  const to = await Office.findOne({ id: toId });
-
-  if (from && Array.isArray(from.products)) {
-    items.forEach((p, i) => {
-      if (from.products[i]) from.products[i].total += Number(p.total) || 0;
-    });
-    await Office.update({ id: fromId }, { products: from.products });
-  }
-  if (to && Array.isArray(to.products)) {
-    items.forEach((p, i) => {
-      if (to.products[i]) to.products[i].total -= Number(p.total) || 0;
-    });
-    await Office.update({ id: toId }, { products: to.products });
-  }
 }
 
 async function changeOffice(user, body) {
@@ -130,7 +110,7 @@ async function changeOffice(user, body) {
   );
   if (!previous) return error("El pedido ya no permite cambiar de sede.");
 
-  await moveOfficeStock(order.products, order.office, office.id);
+  await moveOfficeStock(Office, order.products, order.office, office.id);
 
   return success({ office: { id: office.id, name: office.name, address: office.address || "" } });
 }

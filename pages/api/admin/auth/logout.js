@@ -8,7 +8,7 @@ const { midd, success } = lib;
 export default async (req, res) => {
   await midd(req, res);
 
-  const auth = await requireAdmin(req, res);
+  const auth = await requireAdmin(req, res, { staff: true });
   if (!auth) return;
 
   const now = new Date();

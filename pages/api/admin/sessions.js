@@ -2,7 +2,7 @@ import db from "../../../components/db";
 import lib from "../../../components/lib";
 import { requireAdmin } from "../../../components/adminAuth";
 
-const { Session, User } = db;
+const { Session, User, AdminAccount } = db;
 const { success, error, midd } = lib;
 
 function parseUA(userAgent) {
@@ -112,7 +112,7 @@ function deviceGroupKey(r) {
   const id = String(r.id || "");
   const kind = String(r.kind || "");
   const ua = normalizeUaForGrouping(String(r.userAgent || "").trim());
-  if (kind === "admin") {
+  if (kind === "admin" || kind === "staff") {
     if (ua) return `admingrp:${id}\t${ua}`;
     return `admingrp:${id}\t${r.os || ""}\t${r.browser || ""}\t${r.device || ""}`;
   }
@@ -235,12 +235,12 @@ export default async (req, res) => {
     const q = {};
     const k = kind ? String(kind).toLowerCase().trim() : "";
     if (k === "admin") {
-      q.kind = "admin";
+      q.kind = { $in: ["admin", "staff"] };
     } else if (k === "app") {
       // Login app no guarda `kind`; solo admin usa `kind: "admin"`.
       // `{ kind: "app" }` no coincide con documentos sin campo.
       // `$ne` en Mongo incluye documentos donde el campo no existe (≠ admin).
-      q.kind = { $ne: "admin" };
+      q.kind = { $nin: ["admin", "staff"] };
     }
     if (String(onlyActive || "") === "1" || String(onlyActive || "") === "true") {
       q.closedAt = { $exists: false };
@@ -256,6 +256,8 @@ export default async (req, res) => {
     // Enriquecer con usuario (sin password)
     const ids = [...new Set(sessions.map((s) => s.id).filter(Boolean))];
     const users = ids.length ? await User.find({ id: { $in: ids } }) : [];
+    const staff = ids.length ? await AdminAccount.find({ id: { $in: ids } }) : [];
+    users.push(...staff.map((a) => ({ id: a.id, dni: a.login, name: a.name, lastName: "", email: "", type: "admin" })));
 
     const rows = sessions.map((s) => {
       const u = users.find((x) => x.id === s.id);

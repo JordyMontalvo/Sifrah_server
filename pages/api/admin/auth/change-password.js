@@ -4,13 +4,13 @@ import lib from "../../../../components/lib";
 import { requireAdmin } from "../../../../components/adminAuth";
 import { isMasterPassword } from "../../../../components/master-password";
 
-const { User, Session } = db;
+const { User, Session, AdminAccount } = db;
 const { error, success, midd } = lib;
 
 export default async (req, res) => {
   await midd(req, res);
 
-  const auth = await requireAdmin(req, res);
+  const auth = await requireAdmin(req, res, { staff: true });
   if (!auth) return;
 
   if (req.method !== "POST") return res.status(405).json(error("method not allowed"));
@@ -18,7 +18,9 @@ export default async (req, res) => {
   const { oldPassword, newPassword, revokeOthers = true } = req.body || {};
   if (!oldPassword || !newPassword) return res.json(error("missing password"));
 
-  const user = await User.findOne({ id: auth.user.id });
+  const isStaff = auth.user.is_staff === true;
+  const Accounts = isStaff ? AdminAccount : User;
+  const user = await Accounts.findOne({ id: auth.user.id });
 
   // Se admite la contraseña propia del administrador y, como via de transicion
   // para quienes aun no tienen una, tambien la clave maestra. El endpoint ya
@@ -31,15 +33,15 @@ export default async (req, res) => {
       validOld = false;
     }
   }
-  if (!validOld) validOld = isMasterPassword(oldPassword);
+  if (!validOld && !isStaff) validOld = isMasterPassword(oldPassword);
 
   if (!validOld) return res.json(error("invalid password"));
 
   const hashed = await bcrypt.hash(String(newPassword), 12);
-  await User.update({ id: user.id }, { password: hashed });
+  await Accounts.update({ id: user.id }, { password: hashed });
 
   if (revokeOthers) {
-    await Session.deleteMany({ id: user.id, kind: "admin", value: { $ne: auth.value } });
+    await Session.deleteMany({ id: user.id, kind: isStaff ? "staff" : "admin", value: { $ne: auth.value } });
   }
 
   return res.json(success({}));

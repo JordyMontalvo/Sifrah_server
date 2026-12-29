@@ -2,6 +2,7 @@ import db from "../../../components/db";
 import lib from "../../../components/lib";
 import { mainCatalogMongoFilter } from "../../../lib/productCatalog";
 import { nextOrderCode } from "../../../lib/orderTracking";
+import { snapshotOrder } from "../../../lib/orderCatalog";
 
 const { User, Session, Plan, Product, Affiliation, Activation, Office, Tree, Transaction, Period, Counter } =
   db;
@@ -337,6 +338,8 @@ export default async (req, res) => {
       authorization_code: req.body.authorization_code || null,
       type: "affiliation",
     });
+
+    await snapshotOrder(db, Affiliation, affiliationId);
 
     return res.json(success({ orderNumber: affiliationId, id: affiliationId }));
   }

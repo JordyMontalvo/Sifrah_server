@@ -12,8 +12,10 @@ import {
 import { getPromotionEligibility } from "../../../lib/promotionEligibility";
 import { resolveStoreCategories } from "../../../lib/savingsCategoryDefaults";
 import { sortProducts } from "../../../lib/productSort";
+import { nextOrderCode } from "../../../lib/orderTracking";
+import { snapshotOrder } from "../../../lib/orderCatalog";
 
-const { User, Session, Product, Activation, Office, Transaction, Period, SavingsCategory, Affiliation } = db
+const { User, Session, Product, Activation, Office, Transaction, Period, SavingsCategory, Affiliation, Counter } = db
 const { success, error, midd, rand } = lib
 
 const SAVINGS_ORDER_TYPE = "savings_bonus"
@@ -312,6 +314,8 @@ export default async (req, res) => {
       }
 
       const redemptionId = rand()
+      // Antes de reservar el bono: si falla, no queda un descuento sin pedido
+      const orderCode = await nextOrderCode(Counter)
       const holdTxIds = []
 
       // Reservar solo el monto cubierto con Bono Ahorro
@@ -336,6 +340,7 @@ export default async (req, res) => {
 
       const activationDoc = {
         id: redemptionId,
+        order_code: orderCode,
         date: new Date(),
         userId: user.id,
         products,
@@ -407,6 +412,7 @@ export default async (req, res) => {
       }
 
       await Activation.insert(activationDoc)
+      await snapshotOrder(db, Activation, redemptionId)
 
       return res.json(success({ orderNumber: redemptionId, id: redemptionId }))
     } catch (e) {
