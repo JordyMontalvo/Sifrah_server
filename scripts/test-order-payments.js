@@ -40,7 +40,6 @@ test("voucher de S/ 90 + tarjeta de S/ 10 = S/ 100 conciliados", async () => {
 
   assert.deepEqual(reconcile(doc, b), { received: 100, missing: 0, excess: 0, exceptional: true });
   assert.deepEqual(externalParts(doc, b, "Yape").map((p) => [p.channel, p.amount]), [["Yape", 90], ["Tarjeta", 10]]);
-  assert.match((await addExtraPayment(Model, doc, b, { payment, reason: "", rev: 2 })).error, /No falta importe/);
 
   await removeExtraPayment(Model, doc, b, { extraId: "p", reason: "Error", rev: 2 });
   assert.equal(reconcile(doc, b).missing, 10);
@@ -99,4 +98,26 @@ test("solo se ofrecen los medios activos en Medios de pago y la tarjeta", () => 
     { id: "5", banco: "PLIN", active: false },
   ];
   assert.deepStrictEqual(channelNames(methods), ["Efectivo", "BCP", "Interbank", "Yape", "Tarjeta"]);
+});
+
+test("el pago complementario se registra en un paso, indicando lo que llegó primero", async () => {
+  const payment = { id: "p", channel: "Efectivo", amount: 10, reference: "", office: "1", support: "" };
+  const add = async (received) => {
+    const doc = order();
+    const b = breakdownOf(doc);
+    const result = await addExtraPayment(fakeModel(doc, "payment_rev"), doc, b, { payment, received, reason: "", rev: 0, adminId: "x" });
+    return { doc, result, state: reconcile(doc, b) };
+  };
+
+  const less = await add("90");
+  assert.deepEqual(less.state, { received: 100, missing: 0, excess: 0, exceptional: true });
+  assert.equal(less.result.log.state_after.first, 90);
+  assert.equal(less.doc.payment_rev, 1);
+
+  assert.equal((await add("80")).state.missing, 10);
+  assert.equal((await add("100")).state.excess, 10);
+
+  const unknown = await add("");
+  assert.match(unknown.result.error, /primer pago/);
+  assert.equal(unknown.doc.extra_payments, undefined);
 });

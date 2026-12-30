@@ -469,20 +469,20 @@ async function paymentException(req, auth, { doc, kind }) {
     const reference = text(req.body.reference).slice(0, 60);
     if (!isCash && !reference) return error("Indica el número de operación o referencia.");
     const office = text(req.body.office);
-    if (isCash && !office) return error("Indica la sede que recibió el efectivo.");
     if (office && !(await Office.findOne({ id: office }))) return error("La sede elegida no está disponible.");
     if (!isCash) {
       if (referencesOf(doc).includes(reference)) return error("Ese número de operación ya figura en este pedido.");
       const used = (await duplicateReferences({ id: doc.id, voucher_number: reference })).find((d) => d.status === "approved");
       if (used) return error(`El número de operación "${reference}" ya se usó en ${used.order_code || "otro pedido aprobado"}.`);
     }
-    if (!(reconcile(doc, breakdown).missing > 0)) {
-      return error("No falta importe. Registra primero el importe real recibido si fue menor.");
-    }
+    // Se comprueba antes de subir el soporte
+    const received = req.body.received;
+    if (!doc.received_payment && parseAmount(received) === null) return error("Indica cuánto se recibió en el primer pago.");
+    if (!req.body.support) return error("Adjunta el voucher o recibo del pago complementario.");
     const support = await readSupport(req.body.support);
     if (support.error) return error(support.error);
     const payment = { id: rand(), channel, amount: value, reference, office: office || null, support: support.url };
-    result = await addExtraPayment(Model, doc, breakdown, { payment, reason, rev, adminId });
+    result = await addExtraPayment(Model, doc, breakdown, { payment, received, reason, rev, adminId });
   }
   if (result.error) return error(result.error);
 
