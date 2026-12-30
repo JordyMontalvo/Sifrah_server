@@ -49,6 +49,8 @@ const LOCK_MS = 2 * 60 * 1000;
 const PERU_OFFSET = "-05:00";
 
 const text = (v) => (typeof v === "string" || typeof v === "number" ? String(v).trim() : "");
+/** Filas por página que pide la pantalla: 20 si no llega, 1000 como máximo. */
+const pageLimit = (v) => Math.min(Math.max(parseInt(v, 10) || 20, 1), 1000);
 const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const modelOf = (kind) => (kind === "affiliation" ? Affiliation : Activation);
 const fullName = (u) => (u ? [u.name, u.lastName].filter(Boolean).join(" ").trim() : "");
@@ -563,7 +565,7 @@ async function promotionSalesList(query, access) {
     .sort((a, b) => new Date(b.doc.date || 0) - new Date(a.doc.date || 0));
 
   const isExport = query.export === "1";
-  const limit = 20;
+  const limit = pageLimit(query.limit);
   const totalPages = Math.max(1, Math.ceil(sales.length / limit));
   const page = Math.min(Math.max(parseInt(query.page, 10) || 1, 1), totalPages);
   const shown = isExport ? sales : sales.slice((page - 1) * limit, page * limit);
@@ -789,7 +791,7 @@ export default async (req, res) => {
         return res.json(success({ orders: await toRows(orders, offices) }));
       }
 
-      const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 20, 1), 100);
+      const limit = pageLimit(req.query.limit);
       const totalPages = Math.max(1, Math.ceil(orders.length / limit));
       const page = Math.min(Math.max(parseInt(req.query.page, 10) || 1, 1), totalPages);
 
