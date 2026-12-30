@@ -28,15 +28,22 @@ import {
   buildTimeline,
 } from "../../../lib/adminOrders";
 import { ACTION_AREA, INTERNAL, accessOf, canUseArea, canDispatchOffice } from "../../../lib/adminAccess";
+import { readSupport } from "../../../lib/paymentSupport";
 import { revOf, registerDelivery, registerShipment, changePickupOffice } from "../../../lib/dispatch";
 
-const { Affiliation, Activation, User, Office, Period, AuditLog, AdminAccount, OrderCost } = db;
+const { Affiliation, Activation, User, Office, Period, AuditLog, AdminAccount, OrderCost, PaymentMethod } = db;
+const {
+  reconcile, externalParts, parseAmount, paymentRev, extrasOf, blockReason, registerReceived, addExtraPayment, removeExtraPayment,
+} = require("../../../lib/paymentExceptions");
 const { storedProof, checkProof, proofText } = require("../../../lib/proof");
-const { error, success, midd } = lib;
+const { error, success, midd, rand } = lib;
+
+// El soporte de un pago complementario viaja en base64
+export const config = { api: { bodyParser: { sizeLimit: "6mb" } } };
 
 const CHANNELS = [
   "Yape", "Plin", "BCP", "Interbank", "BBVA", "Scotiabank", "BanBif",
-  "Banco de la Nación", "Efectivo", "Tarjeta",
+  "Pichincha", "Banco de la Nación", "Efectivo", "Tarjeta",
 ];
 const REJECT_REASONS = [
   "Duplicado confirmado", "Comprobante inválido", "Importe incorrecto", "Otro",
@@ -71,6 +78,15 @@ async function officeNames() {
   return new Map(offices.map((o) => [String(o.id), o.name]));
 }
 
+/** Medios que se pueden elegir: los habituales y los configurados en Medios de pago. */
+function channelNames(methods) {
+  const configured = methods
+    .filter((m) => m.active !== false)
+    .map((m) => paymentChannel({ pay_method: "bank", bank: m.banco }, { mode: "external" }, methods))
+    .filter((name) => name !== "Banco (sin especificar)");
+  return [...new Set([...CHANNELS, ...configured])];
+}
+
 async function searchFilter(search, offices) {
   const words = search.split(/\s+/).filter(Boolean).slice(0, 6);
   const rx = (s) => ({ $regex: escapeRegex(s), $options: "i" });
@@ -90,6 +106,7 @@ async function searchFilter(search, offices) {
       { id: search },
       { voucher_number: rx(search) },
       { voucher_number2: rx(search) },
+      { "extra_payments.reference": rx(search) },
       { "buyer.name": rx(search) },
       { "buyer.document": rx(search) },
       { userId: { $in: expandIds(users.map((u) => u.id)) } },
@@ -123,7 +140,8 @@ async function findOrders(query, offices, access) {
   if (office) and.push({ office });
 
   const where = (base) => (and.length ? { $and: [base, ...and] } : base);
-  const [affs, acts] = await Promise.all([
+  const [methods, affs, acts] = await Promise.all([
+    PaymentMethod.find({}),
     kind === "all" || kind === "affiliation" ? Affiliation.find(where({})) : [],
     kind === "affiliation" ? [] : Activation.find(where(kind === "all" ? {} : kindFilter(kind))),
   ]);
@@ -133,7 +151,7 @@ async function findOrders(query, offices, access) {
     ...acts.map((doc) => ({ kind: kindOfActivation(doc), doc })),
   ].map((o) => {
     const payment = paymentBreakdown(o.kind, o.doc);
-    return { ...o, payment, channel: paymentChannel(o.doc, payment), status: orderStatus(o.doc) };
+    return { ...o, payment, channel: paymentChannel(o.doc, payment, methods), status: orderStatus(o.doc) };
   });
 
   // Estado y canal se normalizan primero porque los históricos son irregulares
@@ -220,7 +238,7 @@ function toRow(order, users, sponsorOf, offices) {
     delivery_lines: deliveryLines(doc),
     points: orderPoints(kind, doc),
     total: orderTotal(kind, doc),
-    payment,
+    payment: { ...payment, ...reconcile(doc, payment), parts: externalParts(doc, payment, channel) },
     channel,
     vouchers: vouchersOf(doc),
     status,
@@ -235,14 +253,17 @@ async function toRows(orders, offices) {
   return orders.map((o) => toRow(o, users, sponsorOf, offices));
 }
 
+const referencesOf = (doc) =>
+  [...vouchersOf(doc).map((v) => v.number), ...extrasOf(doc).map((p) => p.reference)].filter(Boolean);
+
 /** Otros pedidos vigentes que declaran el mismo número de operación. */
 async function duplicateReferences(doc) {
-  const numbers = vouchersOf(doc).map((v) => v.number).filter(Boolean);
+  const numbers = referencesOf(doc);
   if (!numbers.length) return [];
   const q = {
     id: { $ne: doc.id },
     status: { $nin: ["rejected", "cancelled"] },
-    $or: [{ voucher_number: { $in: numbers } }, { voucher_number2: { $in: numbers } }],
+    $or: [{ voucher_number: { $in: numbers } }, { voucher_number2: { $in: numbers } }, { "extra_payments.reference": { $in: numbers } }],
   };
   const [affs, acts] = await Promise.all([Affiliation.find(q), Activation.find(q)]);
   return [
@@ -254,7 +275,7 @@ async function duplicateReferences(doc) {
     order_code: d.order_code || null,
     date: d.date,
     status: orderStatus(d),
-    number: vouchersOf(d).map((v) => v.number).find((n) => numbers.includes(n)),
+    number: referencesOf(d).find((n) => numbers.includes(n)),
   }));
 }
 
@@ -270,7 +291,7 @@ async function loadOrder(id, kind) {
 async function orderDetail({ doc, kind }) {
   const offices = await officeNames();
   const payment = paymentBreakdown(kind, doc);
-  const order = { kind, doc, payment, channel: paymentChannel(doc, payment), status: orderStatus(doc) };
+  const order = { kind, doc, payment, channel: paymentChannel(doc, payment, await PaymentMethod.find({})), status: orderStatus(doc) };
   const [row] = await toRows([order], offices);
 
   const logs = await AuditLog.find({
@@ -290,6 +311,8 @@ async function orderDetail({ doc, kind }) {
     delivery_info: doc.delivery_info || null,
     shipment: doc.shipment ? { operator: doc.shipment.operator, tracking: doc.shipment.tracking, date: doc.shipment.date } : null,
     dispatch_rev: revOf(doc),
+    payment_rev: paymentRev(doc),
+    received_payment: doc.received_payment ? { amount: doc.received_payment.amount, reason: doc.received_payment.reason } : null,
     proof: storedProof(doc),
     reject_reason: doc.reject_reason || null,
     reject_detail: doc.reject_detail || null,
@@ -360,6 +383,10 @@ async function review(req, auth, { doc, kind }, action) {
   if (!locked) return error("Este pago ya fue resuelto o se está procesando. Actualiza la página.");
 
   try {
+    if (action === "approve") {
+      const { missing } = reconcile(locked, paymentBreakdown(kind, locked));
+      if (missing > 0) return error(`Faltan S/ ${missing.toFixed(2)} por recibir. Registra el pago complementario antes de aprobar.`);
+    }
     const api = kind === "affiliation" ? affiliationsApi : kind === "savings" ? savingsApi : activationsApi;
     const result = await delegate(api, req, { id, action });
     if (result && result.error) return error(result.msg || "No se pudo completar la operación.");
@@ -394,15 +421,16 @@ async function correctPayment(req, auth, { doc, kind }) {
     return error("Este pedido no tiene un pago externo que corregir.");
   }
 
+  const methods = await PaymentMethod.find({});
   const field = index === 2 ? "voucher_number2" : "voucher_number";
-  const before = { channel: paymentChannel(doc, breakdown), number: text(doc[field]) };
+  const before = { channel: paymentChannel(doc, breakdown, methods), number: text(doc[field]) };
   const set = {};
   if (number !== before.number) {
     if (!number) return error("Indica el número de operación.");
     set[field] = number;
   }
   if (channel && channel !== before.channel) {
-    if (!CHANNELS.includes(channel)) return error("El canal no es válido.");
+    if (!channelNames(methods).includes(channel)) return error("El canal no es válido.");
     set.bank = channel;
     set.pay_method = channel === "Efectivo" ? "cash" : channel === "Tarjeta" ? "credit-card" : "bank";
     // La cuenta de destino guardada era la del canal anterior
@@ -425,6 +453,57 @@ async function correctPayment(req, auth, { doc, kind }) {
     reason,
     state_before: { ...before, bank_info: previous.bank_info || null, pay_method: previous.pay_method || null },
     state_after: { channel: set.bank || before.channel, number: field in set ? number : before.number },
+  });
+  return success();
+}
+
+/** Importe real recibido y pagos complementarios de un pago pendiente. */
+async function paymentException(req, auth, { doc, kind }) {
+  const { action, rev, amount } = req.body;
+  const Model = modelOf(kind);
+  const breakdown = paymentBreakdown(kind, doc);
+  const reason = text(req.body.reason).slice(0, 500);
+  const adminId = auth.user.id;
+  let result;
+
+  if (action === "register_received") {
+    result = await registerReceived(Model, doc, breakdown, { amount, reason, rev, adminId });
+  } else if (action === "remove_extra_payment") {
+    result = await removeExtraPayment(Model, doc, breakdown, { extraId: text(req.body.extraId), reason, rev });
+  } else {
+    const blocked = blockReason(doc, breakdown, rev);
+    if (blocked) return error(blocked);
+    const value = parseAmount(amount);
+    if (value === null) return error("Indica un importe válido, con dos decimales como máximo.");
+    const channel = text(req.body.channel);
+    if (!channelNames(await PaymentMethod.find({})).includes(channel)) return error("El medio de pago no es válido.");
+    const isCash = channel === "Efectivo";
+    const reference = text(req.body.reference).slice(0, 60);
+    if (!isCash && !reference) return error("Indica el número de operación o referencia.");
+    const office = text(req.body.office);
+    if (isCash && !office) return error("Indica la sede que recibió el efectivo.");
+    if (office && !(await Office.findOne({ id: office }))) return error("La sede elegida no está disponible.");
+    if (!isCash) {
+      if (referencesOf(doc).includes(reference)) return error("Ese número de operación ya figura en este pedido.");
+      const used = (await duplicateReferences({ id: doc.id, voucher_number: reference })).find((d) => d.status === "approved");
+      if (used) return error(`El número de operación "${reference}" ya se usó en ${used.order_code || "otro pedido aprobado"}.`);
+    }
+    if (!(reconcile(doc, breakdown).missing > 0)) {
+      return error("No falta importe. Registra primero el importe real recibido si fue menor.");
+    }
+    const support = await readSupport(req.body.support);
+    if (support.error) return error(support.error);
+    const payment = { id: rand(), channel, amount: value, reference, office: office || null, support: support.url };
+    result = await addExtraPayment(Model, doc, breakdown, { payment, reason, rev, adminId });
+  }
+  if (result.error) return error(result.error);
+
+  await lib.createAuditLog(AuditLog, {
+    collection: kind === "affiliation" ? "affiliations" : "activations",
+    target_id: doc.id,
+    user_id: doc.userId,
+    admin_id: adminId,
+    ...result.log,
   });
   return success();
 }
@@ -471,6 +550,49 @@ async function listOptions(offices) {
   };
 }
 
+const saleRow = ({ kind, doc, quantity, amount }, users, offices) => {
+  const user = users.get(String(doc.userId));
+  // En la tienda externa compra el cliente, no el socio que vende
+  const buyer = kind === "store" && doc.buyer ? doc.buyer : null;
+  return {
+    id: doc.id, kind, order_code: doc.order_code || null, date: doc.date, quantity, amount,
+    customer: (buyer ? buyer.name : fullName(user)) || "Sin nombre",
+    dni: (buyer ? buyer.document : user && user.dni) || "",
+    office_name: doc.office ? offices.get(String(doc.office)) || String(doc.office) : "",
+  };
+};
+
+/** Compras individuales con promociones: una fila por promoción de cada pedido aprobado. */
+async function promotionSalesList(query, access) {
+  const { year, period, office, search } = query;
+  const offices = await officeNames();
+  const base = { kind: "all", status: "approved", year, period, office };
+  const groups = promotionSales(await findOrders({ ...base, search }, offices, access));
+  const wanted = text(query.promotion);
+  const sales = groups
+    .filter((g) => !wanted || g.key === wanted)
+    .flatMap((g) => g.sales.map((s) => ({ ...s, promotion: g.name })))
+    .sort((a, b) => new Date(b.doc.date || 0) - new Date(a.doc.date || 0));
+
+  const isExport = query.export === "1";
+  const limit = 20;
+  const totalPages = Math.max(1, Math.ceil(sales.length / limit));
+  const page = Math.min(Math.max(parseInt(query.page, 10) || 1, 1), totalPages);
+  const shown = isExport ? sales : sales.slice((page - 1) * limit, page * limit);
+  const users = await usersById(shown.map((s) => s.doc.userId));
+  // El desplegable no debe perder opciones al escribir en el buscador
+  const all = text(search) ? promotionSales(await findOrders(base, offices, access)) : groups;
+  return {
+    sales: shown.map((s) => ({ ...saleRow(s, users, offices), promotion: s.promotion })),
+    total: sales.length,
+    quantity: sales.reduce((sum, s) => sum + s.quantity, 0),
+    amount: round(sales.reduce((sum, s) => sum + s.amount, 0)),
+    page,
+    totalPages,
+    options: { ...(await listOptions(offices)), promotions: all.map(({ key, name, price }) => ({ key, name, price })) },
+  };
+}
+
 /** Reporte: promociones dentro de pedidos aprobados. No son pedidos aparte. */
 async function promotionsReport({ year, period, office, promotion }, access) {
   const offices = await officeNames();
@@ -487,15 +609,7 @@ async function promotionsReport({ year, period, office, promotion }, access) {
     const sales = found ? found.sales : [];
     const users = await usersById(sales.map((s) => s.doc.userId));
     return {
-      sales: sales.map(({ kind, doc, quantity, amount }) => {
-        const user = users.get(String(doc.userId));
-        return {
-          id: doc.id, kind, order_code: doc.order_code || null, date: doc.date, quantity, amount,
-          customer: fullName(user) || (doc.buyer && doc.buyer.name) || "Sin nombre",
-          dni: (user && user.dni) || "",
-          office_name: doc.office ? offices.get(String(doc.office)) || String(doc.office) : "",
-        };
-      }),
+      sales: sales.map((s) => saleRow(s, users, offices)),
     };
   }
   // El número de versión no debe depender de los filtros
@@ -543,7 +657,7 @@ async function dispatch(req, auth, { doc, kind }) {
   const { action, rev, items, office } = req.body;
   const adminId = auth.user.id;
   let result;
-  if (action === "register_delivery") result = await registerDelivery(Model, doc, { items, rev, adminId });
+  if (action === "register_delivery") result = await registerDelivery(Model, doc, { items, rev, reason: text(req.body.reason).slice(0, 500), adminId });
   else if (action === "register_shipment") {
     result = await registerShipment(Model, doc, {
       operator: text(req.body.operator).slice(0, 80),
@@ -572,8 +686,8 @@ async function viewOrders(query, offices, access) {
     const orders = await findOrders(query, offices, access);
     return orders.map((o) => ({ ...o, amount: o.payment.total, lines: productLines(o.doc) }));
   }
-  const { year, period, office, promotion } = query;
-  const orders = await findOrders({ kind: "all", status: "approved", year, period, office }, offices, access);
+  const { year, period, office, promotion, search } = query;
+  const orders = await findOrders({ kind: "all", status: "approved", year, period, office, search }, offices, access);
   const byOrder = new Map();
   promotionSales(orders)
     .filter((g) => !text(promotion) || g.key === text(promotion))
@@ -672,10 +786,11 @@ export default async (req, res) => {
       }
 
       // Las promociones son un reporte de Comercial
-      if ((report === "promotions" || req.query.kind === "promotions") && !canUseArea(access, "comercial")) {
+      if ((report === "promotions" || report === "promotion_sales" || req.query.kind === "promotions") && !canUseArea(access, "comercial")) {
         return res.json(error(NO_PERMISSION));
       }
       if (report === "promotions") return res.json(success(await promotionsReport(req.query, access)));
+      if (report === "promotion_sales") return res.json(success(await promotionSalesList(req.query, access)));
 
       const offices = await officeNames();
       if (report === "analytics") return res.json(success({ analytics: analytics(await viewOrders(req.query, offices, access), offices) }));
@@ -690,6 +805,7 @@ export default async (req, res) => {
       const totalPages = Math.max(1, Math.ceil(orders.length / limit));
       const page = Math.min(Math.max(parseInt(req.query.page, 10) || 1, 1), totalPages);
 
+      const channels = channelNames(await PaymentMethod.find({}));
       return res.json(success({
         orders: await toRows(orders.slice((page - 1) * limit, page * limit), offices),
         stats: computeStats(orders),
@@ -699,8 +815,8 @@ export default async (req, res) => {
         access,
         options: {
           ...(await listOptions(offices)),
-          channels: [...CHANNELS, "Saldo", "Bono Ahorro", "Banco (sin especificar)", "Sin especificar"],
-          correction_channels: CHANNELS,
+          channels: [...channels, "Saldo", "Bono Ahorro", "Banco (sin especificar)", "Sin especificar"],
+          correction_channels: channels,
           reject_reasons: REJECT_REASONS,
         },
       }));
@@ -716,6 +832,9 @@ export default async (req, res) => {
 
       if (action === "approve" || action === "reject") return res.json(await review(req, auth, found, action));
       if (action === "correct_payment") return res.json(await correctPayment(req, auth, found));
+      if (["register_received", "add_extra_payment", "remove_extra_payment"].includes(action)) {
+        return res.json(await paymentException(req, auth, found));
+      }
       if (action === "set_proof") return res.json(await setProof(req, auth, found));
       if (action === "request_cancel") return res.json(await requestCancel(req, auth, found));
       return res.json(await dispatch(req, auth, found));
