@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert");
 const { reconcile, externalParts, parseAmount, registerReceived, addExtraPayment, removeExtraPayment } = require("../lib/paymentExceptions");
-const { paymentBreakdown, paymentChannel, buildTimeline } = require("../lib/adminOrders");
+const { paymentBreakdown, paymentChannel, channelNames, buildTimeline } = require("../lib/adminOrders");
 const { registerDelivery } = require("../lib/dispatch");
 
 /** Modelo en memoria con lo que usan estas operaciones; respeta `rev`. */
@@ -88,4 +88,15 @@ test("la entrega parcial exige motivo y lo guarda en el historial; la total no",
   const rest = await registerDelivery(Model, doc, { items: [{ index: 1, part: null, id: "2", quantity: 2 }], rev: 1, reason: "" });
   assert.equal(rest.error, undefined);
   assert.equal(doc.delivered, true);
+});
+
+test("solo se ofrecen los medios activos en Medios de pago y la tarjeta", () => {
+  const methods = [
+    { id: "1", banco: "EFECTIVO", active: true },
+    { id: "2", banco: "BCP", active: true },
+    { id: "3", banco: "INTERBANK", active: true },
+    { id: "4", banco: "YAPE", active: true },
+    { id: "5", banco: "PLIN", active: false },
+  ];
+  assert.deepStrictEqual(channelNames(methods), ["Efectivo", "BCP", "Interbank", "Yape", "Tarjeta"]);
 });

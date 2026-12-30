@@ -19,6 +19,7 @@ import {
   orderPoints,
   paymentBreakdown,
   paymentChannel,
+  channelNames,
   deliveryState,
   productLines,
   deliveryLines,
@@ -41,10 +42,6 @@ const { error, success, midd, rand } = lib;
 // El soporte de un pago complementario viaja en base64
 export const config = { api: { bodyParser: { sizeLimit: "6mb" } } };
 
-const CHANNELS = [
-  "Yape", "Plin", "BCP", "Interbank", "BBVA", "Scotiabank", "BanBif",
-  "Pichincha", "Banco de la Nación", "Efectivo", "Tarjeta",
-];
 const REJECT_REASONS = [
   "Duplicado confirmado", "Comprobante inválido", "Importe incorrecto", "Otro",
 ];
@@ -76,15 +73,6 @@ async function usersById(ids) {
 async function officeNames() {
   const offices = await Office.find({});
   return new Map(offices.map((o) => [String(o.id), o.name]));
-}
-
-/** Medios que se pueden elegir: los habituales y los configurados en Medios de pago. */
-function channelNames(methods) {
-  const configured = methods
-    .filter((m) => m.active !== false)
-    .map((m) => paymentChannel({ pay_method: "bank", bank: m.banco }, { mode: "external" }, methods))
-    .filter((name) => name !== "Banco (sin especificar)");
-  return [...new Set([...CHANNELS, ...configured])];
 }
 
 async function searchFilter(search, offices) {
