@@ -76,7 +76,7 @@ export default async (req, res) => {
     if (!(filter in q)) return res.json(lib.error("invalid filter"));
 
     const pageNum = Math.max(1, parseInt(page, 10) || 1);
-    const limitNum = Math.min(200, Math.max(1, parseInt(limit, 10) || 20));
+    const limitNum = Math.min(1000, Math.max(1, parseInt(limit, 10) || 20));
 
     try {
       // Misma capa de conexión que login / resto del admin (evita URI distinta a la de MongoClient manual).
